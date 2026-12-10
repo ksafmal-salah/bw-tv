@@ -33,7 +33,7 @@
 const $=id=>document.getElementById(id);
 const DEBUG=/debug=1/.test(location.search); const logs=[];
 function L(t){ if(!DEBUG) return; logs.push(t); if(logs.length>9) logs.shift(); const d=$('dbg'); d.style.display='block'; d.textContent=logs.join('\n'); }
-L('page loaded '+location.protocol+'//'+location.host);
+L('PAGE v3 '+location.protocol+'//'+location.host);
 window.addEventListener('error',e=>L('JS error: '+e.message));
 let ccWant=null, ccT=null, seekKey=0;
 let player=null, ready=false, apiFailed=false, queued=null, token=null, wasOn=false, osdT=null, srcT=null, watchdog=null;
@@ -108,8 +108,8 @@ function apply(m){
   }
 
   if(token!==m.token){ token=m.token; seekKey=m.seek||0; setStatus('Loading...',''); player.loadVideoById({videoId:m.videoId,startSeconds:m.start||0}); }
-  else if((m.seek||0)!==seekKey){ seekKey=m.seek||0; player.seekTo(m.start||0,true); }
-  if((m.cc||null)!==ccWant){ ccWant=m.cc||null; clearTimeout(ccT); ccT=setTimeout(applyCC,300); }
+  else if((m.seek||0)!==seekKey){ seekKey=m.seek||0; L('seek -> '+(m.start||0)+'s'); player.seekTo(m.start||0,true); }
+  if((m.cc||null)!==ccWant){ L('cc request: '+(m.cc||'off')); ccWant=m.cc||null; clearTimeout(ccT); ccT=setTimeout(applyCC,300); }
   if(m.paused){player.pauseVideo();$('pause').style.display='block'} else {player.playVideo();$('pause').style.display='none'}
   player.setVolume(m.volume);
   if(m.osd==='volume') showOsd(m.shown===0?'🔇':(m.shown<40?'🔉':'🔊'),m.shown,false);
