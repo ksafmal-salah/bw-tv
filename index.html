@@ -18,6 +18,7 @@
  #pause{position:absolute;right:60px;bottom:60px;font-size:60px;background:rgba(15,15,18,.82);padding:10px 26px;border-radius:14px;display:none}
  /* الطاقة: أسود فوق كل شي */
  #dbg{position:absolute;left:20px;top:20px;z-index:99;font:26px/1.25 monospace;color:#0f0;background:rgba(0,0,0,.7);padding:8px 12px;white-space:pre;display:none;max-width:1200px}
+ #dot{position:absolute;width:28px;height:28px;margin:-14px 0 0 -14px;border-radius:50%;background:rgba(255,0,0,.85);border:3px solid #fff;z-index:100;display:none;pointer-events:none}
  #black{position:absolute;inset:0;background:#000;opacity:1;transition:opacity .9s ease-in}
  #black.off{transition:opacity .12s ease-out}
 </style></head>
@@ -29,13 +30,15 @@
 <div id="osd"><div class="ic" id="ic">🔊</div><div class="bar"><div class="fill" id="fill"></div></div><div class="num" id="num">0</div></div>
 <div id="black" class="off"></div>
 <div id="dbg"></div>
+<div id="dot"></div>
 <script>
 const $=id=>document.getElementById(id);
 const DEBUG=/debug=1/.test(location.search); const logs=[];
 function L(t){ if(!DEBUG) return; logs.push(t); if(logs.length>9) logs.shift(); const d=$('dbg'); d.style.display='block'; d.textContent=logs.join('\n'); }
-L('PAGE v3 '+location.protocol+'//'+location.host);
+L('PAGE v4 '+location.protocol+'//'+location.host);
 window.addEventListener('error',e=>L('JS error: '+e.message));
-let ccWant=null, ccT=null, seekKey=0;
+
+let ccWant=null, ccT=null, seekKey=0, pendingLoad=null;
 let player=null, ready=false, apiFailed=false, queued=null, token=null, wasOn=false, osdT=null, srcT=null, watchdog=null;
 
 function setStatus(t,s){ $('nosig').style.display='flex'; $('nt').textContent=t; $('ns').textContent=s||''; }
@@ -45,7 +48,6 @@ const ERR={2:'رابط/معرّف الفيديو غير صالح',5:'خطأ في
   101:'صاحب الفيديو منع التضمين',150:'صاحب الفيديو منع التضمين',
   153:'يوتيوب يرفض التضمين بدون Referer (سوّ Config.PlayerUrl - انظر SETUP.md)'};
 
-// تحميل YouTube API مع كشف الفشل
 (function(){
   const sc=document.createElement('script');
   sc.src='https://www.youtube.com/iframe_api';
@@ -54,28 +56,40 @@ const ERR={2:'رابط/معرّف الفيديو غير صالح',5:'خطأ في
   document.head.appendChild(sc);
 })();
 
-function onYouTubeIframeAPIReady(){
-  L('yt api ready, creating player');
-  player=new YT.Player('p',{width:'100%',height:'100%',host:'https://www.youtube-nocookie.com',
-    playerVars:{controls:0,disablekb:1,modestbranding:1,rel:0,playsinline:1,autoplay:1,fs:0,iv_load_policy:3,cc_load_policy:0},
-    events:{onReady:()=>{L('player ready');ready=true;if(queued){const q=queued;queued=null;apply(q)}},
-            onError:e=>{ L('player error '+e.data); token=null; setStatus('YouTube error '+e.data, ERR[e.data]||''); },
-            onStateChange:e=>{ L('player state '+e.data); if(e.data===0){token=null;setStatus('No Signal','انتهى المقطع')} else if(e.data===1||e.data===3){clearStatus()} if(e.data===1&&ccWant){clearTimeout(ccT);ccT=setTimeout(applyCC,1500)} }}});
-}
-function applyCC(){
-  if(!ready||!player) return;
+// الترجمة: الواجهة غير موثقة رسمياً. نشغّل cc_load_policy عند إنشاء المشغّل ثم نختار اللغة
+function ccSet(){
+  if(!ready||!player||!ccWant) return;
   try{
-    if(!ccWant){ player.unloadModule('captions'); L('cc off'); return; }
     player.loadModule('captions');
-    setTimeout(()=>{ try{
-      const list=player.getOption('captions','tracklist')||[];
-      const has=list.some(t=>t.languageCode===ccWant);
-      if(has) player.setOption('captions','track',{languageCode:ccWant});
-      else if(list.length) player.setOption('captions','track',{translationLanguage:ccWant});
-      L('cc '+ccWant+' tracks='+list.length+' direct='+has);
-    }catch(e){L('cc err '+e)} },500);
-  }catch(e){L('cc err '+e)}
+    player.setOption('captions','track',{languageCode:ccWant});
+    let list=[]; try{ list=player.getOption('captions','tracklist')||[] }catch(e){}
+    L('cc set '+ccWant+' tracks='+list.map(t=>t.languageCode).join(','));
+  }catch(e){ L('cc err '+e); }
 }
+function buildPlayer(){
+  ready=false;
+  const pv={controls:0,disablekb:1,modestbranding:1,rel:0,playsinline:1,autoplay:1,fs:0,iv_load_policy:3,cc_load_policy:ccWant?1:0};
+  if(ccWant){ pv.cc_lang_pref=ccWant; pv.hl=ccWant; }
+  player=new YT.Player('p',{width:'100%',height:'100%',host:'https://www.youtube-nocookie.com',playerVars:pv,
+    events:{
+      onReady:()=>{ L('player ready'); ready=true;
+        if(pendingLoad){ const pl=pendingLoad; pendingLoad=null; player.loadVideoById(pl); }
+        if(queued){ const q=queued; queued=null; apply(q); } },
+      onApiChange:()=>{ if(ccWant){ clearTimeout(ccT); ccT=setTimeout(ccSet,400); } },
+      onError:e=>{ L('player error '+e.data); token=null; setStatus('YouTube error '+e.data, ERR[e.data]||''); },
+      onStateChange:e=>{ L('player state '+e.data);
+        if(e.data===0){token=null;setStatus('No Signal','انتهى المقطع')}
+        else if(e.data===1||e.data===3){clearStatus()}
+        if(e.data===1&&ccWant){ clearTimeout(ccT); ccT=setTimeout(ccSet,1500); } }
+    }});
+}
+function rebuildPlayer(){
+  try{ player.destroy(); }catch(e){}
+  const d=document.createElement('div'); d.id='p'; document.body.insertBefore(d,document.body.firstChild);
+  buildPlayer();
+}
+function onYouTubeIframeAPIReady(){ L('yt api ready, creating player'); buildPlayer(); }
+
 function showOsd(icon,vol,muted){
   $('ic').textContent=icon; $('fill').style.width=(muted?0:vol)+'%'; $('num').textContent=muted?'':vol;
   $('osd').style.opacity=1; clearTimeout(osdT); osdT=setTimeout(()=>$('osd').style.opacity=0,2200);
@@ -83,7 +97,6 @@ function showOsd(icon,vol,muted){
 function apply(m){
   L('msg power='+m.power+' video='+m.videoId+' ready='+ready);
   const b=$('black');
-  // الطاقة والشاشة السودا/No Signal تشتغل حتى لو يوتيوب ما جهز
   if(!m.power){
     b.className='off'; b.style.opacity=1; clearStatus(); $('pause').style.display='none';
     try{player&&player.stopVideo()}catch(e){}; token=null; wasOn=false; return;
@@ -107,9 +120,16 @@ function apply(m){
     return;
   }
 
+  // تغيّر طلب الترجمة: نعيد إنشاء المشغّل مع نفس الفيديو ونفس الوقت
+  if((m.cc||null)!==ccWant){
+    ccWant=m.cc||null; L('cc request: '+(ccWant||'off'));
+    let t=m.start||0; try{ t=Math.floor(player.getCurrentTime()||t) }catch(e){}
+    if(token===m.token) pendingLoad={videoId:m.videoId,startSeconds:t};
+    queued=m; rebuildPlayer(); return;
+  }
+
   if(token!==m.token){ token=m.token; seekKey=m.seek||0; setStatus('Loading...',''); player.loadVideoById({videoId:m.videoId,startSeconds:m.start||0}); }
   else if((m.seek||0)!==seekKey){ seekKey=m.seek||0; L('seek -> '+(m.start||0)+'s'); player.seekTo(m.start||0,true); }
-  if((m.cc||null)!==ccWant){ L('cc request: '+(m.cc||'off')); ccWant=m.cc||null; clearTimeout(ccT); ccT=setTimeout(applyCC,300); }
   if(m.paused){player.pauseVideo();$('pause').style.display='block'} else {player.playVideo();$('pause').style.display='none'}
   player.setVolume(m.volume);
   if(m.osd==='volume') showOsd(m.shown===0?'🔇':(m.shown<40?'🔉':'🔊'),m.shown,false);
@@ -119,5 +139,6 @@ window.addEventListener('message',e=>{
   const m=e.data; if(!m||!m.action) return;
   if(m.action==='apply') apply(m);
   else if(m.action==='vol'&&ready&&wasOn) player.setVolume(m.value);
+  else if(m.action==='dot'&&DEBUG){ const d=$('dot'); d.style.left=m.x+'px'; d.style.top=m.y+'px'; d.style.display='block'; setTimeout(()=>d.style.display='none',700); }
 });
 </script></body></html>
