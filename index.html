@@ -19,6 +19,7 @@
  /* الطاقة: أسود فوق كل شي */
  #dbg{position:absolute;left:20px;top:20px;z-index:99;font:26px/1.25 monospace;color:#0f0;background:rgba(0,0,0,.7);padding:8px 12px;white-space:pre;display:none;max-width:1200px}
  #dot{position:absolute;width:28px;height:28px;margin:-14px 0 0 -14px;border-radius:50%;background:rgba(255,0,0,.85);border:3px solid #fff;z-index:100;display:none;pointer-events:none}
+ #black,#osd,#src,#pause,#nosig,#dbg,#dot{pointer-events:none}
  #black{position:absolute;inset:0;background:#000;opacity:1;transition:opacity .9s ease-in}
  #black.off{transition:opacity .12s ease-out}
 </style></head>
@@ -35,7 +36,7 @@
 const $=id=>document.getElementById(id);
 const DEBUG=/debug=1/.test(location.search); const logs=[];
 function L(t){ if(!DEBUG) return; logs.push(t); if(logs.length>9) logs.shift(); const d=$('dbg'); d.style.display='block'; d.textContent=logs.join('\n'); }
-L('PAGE v4 '+location.protocol+'//'+location.host);
+L('PAGE v5 '+location.protocol+'//'+location.host);
 window.addEventListener('error',e=>L('JS error: '+e.message));
 
 let ccWant=null, ccT=null, seekKey=0, pendingLoad=null;
